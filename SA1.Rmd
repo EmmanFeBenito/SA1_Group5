@@ -1,0 +1,211 @@
+---
+title: "SA1"
+author: "Emmanuel Fe Benito"
+date: "`r Sys.Date()`"
+output: github_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(tidyverse)
+library(caret)
+library(glmnet)
+library(ggplot2)
+library(rpart)
+library(rpart.plot)
+library(randomForest)
+```
+
+# Unit 1: R for Data Mining
+
+## 1. Intro to Modern Data Mining
+
+```{r 1}
+df <- read.csv("C:/Users/Emmanuel/Downloads/customer_churn.csv")
+
+dim(df)
+str(df)
+colSums(is.na(df))
+```
+
+Data mining is important for this dataset as it allows for the company in charge of this dataset to make informed decisions based on patterns that can be found or maybe even hidden in this dataset that can only be uncovered and interpreted through data mining. 
+
+## 2. Data Visualization
+
+```{r 2, cache=TRUE}
+ggplot(df, aes(x = Churn, y = Tenure, fill = Churn)) +
+  geom_boxplot() +
+  labs(title = "Customer Tenure by Churn Status", x = "Churn", y = "Tenure (Months)") +
+  theme_minimal()
+
+ggplot(df, aes(x = MonthlyCharges, fill = Churn)) +
+  geom_density(alpha = 0.5) +
+  labs(title = "Density of Monthly Charges by Churn", x = "Monthly Charges") +
+  theme_minimal()
+
+ggplot(df, aes(x = Contract, fill = Churn)) +
+  geom_bar(position = "fill") +
+  labs(title = "Proportion of Churn by Contract Type", y = "Proportion", x = "Contract Type") +
+  theme_minimal()
+```
+
+### Intepretation:
+Customer Tenure by Churn Status:
+
+  - Since the boxplots are virtually identical it shows that a customer's tenure has no bearing on whether or not they     had churned.
+
+Density of Monthly Charges by Churn:
+
+  - The same can be said for the density plot as well as there isn't a noticeable pattern or deviation between whether     or not customers churned and its effects on Monthly Charges.
+  
+Proportion of Churn by Contract Type:
+
+  - For the bar graph it seems that the Contract Type seemingly has no bearing on whether or not customers churn as the     customers churn at the same rate irregardless of contract type.
+  
+## 3. Data Transformation
+
+```{r 3}
+df <- df %>% select(-CustomerID)
+
+df <- df %>% drop_na() 
+
+categorical_cols <- c("Gender", "SeniorCitizen", "Partner", "Dependents", 
+                      "PhoneService", "InternetService", "Contract", "Churn")
+
+df <- df %>% mutate(across(all_of(categorical_cols), as.factor))
+
+preProcValues <- preProcess(df %>% select(Tenure, MonthlyCharges, TotalCharges), method = c("center", "scale"))
+df_scaled <- predict(preProcValues, df)
+```
+
+## 4. Data Wrangling
+
+```{r 4}
+Q3 <- quantile(df_scaled$TotalCharges, 0.75)
+IQR <- IQR(df_scaled$TotalCharges)
+df_filtered <- df_scaled %>% filter(TotalCharges <= (Q3 + 1.5 * IQR))
+
+df_filtered <- df_filtered %>%
+  mutate(AvgChargePerMonth = TotalCharges / (Tenure + 1))
+```
+
+## 5. Review
+Based on this exploratory data analysis process, it can be seen that based on the plots that customers churn irregardless of their monthly charges, their tenure, and their contract types. This means that their is clear lack of correlation to a customer churning to the usual suspects for churning in this dataset. After which some data transformation and wrangling was in order, allowing a cleaner and more structured dataset which should prevent errors and incorrect data from affecting future data analysis. Alongside this a new derived variable was created The Average Charge per Month, in order to help with the predictive modeling later on.
+
+# Unit 2: Tuning Predictive Models
+
+## 6. Model Complexity
+
+```{r 21, cache=TRUE}
+tree_model <- rpart(Churn ~ ., data = df_filtered, method = "class")
+rpart.plot(tree_model, main="Decision Tree for Churn")
+
+log_model <- glm(Churn ~ ., data = df_filtered, family = "binomial")
+```
+
+Typically, decision trees can become highly complex, while logistic regression provides a simpler, more rigid linear boundary. However, our decision tree plot reveals a "root-only" tree (no splits were made). Because our Unit 1 showed a lack of correlation between the typical predictors and the target variable, the algorithm could not find any feature with enough information gain to justify a split. Consequently, the model's complexity is practically zero; it simply predicts the majority class ("No" churn) for 100% of the observations. In this case the usual trade-offs don't exists at least for this dataset specifically.
+
+## 7. Bias-Variance Trade-Off
+
+The bias-variance trade-off describes the balance between a model's ability to capture the underlying pattern in the data (bias) and its sensitivity to noise in the training set (variance).
+
+* **High Bias (Underfitting):** A model that is too simple. In our case, the decision tree exhibited extreme high bias by failing to split at all, simply predicting the majority class ("No"). It ignored the features entirely.
+
+* **High Variance (Overfitting):** A model that is too complex. If we forced our decision tree to grow deep and memorize this random dataset, it would have high variance and perform terribly on new, unseen data.
+
+Because our dataset lacks a strong signal (correlation between predictors and churn), our models will naturally gravitate toward high bias (underfitting) to avoid memorizing pure noise. 
+
+## 8. Cross-Validation and 9. Classification
+
+```{r 23, cache=TRUE}
+train_control <- trainControl(method = "cv", number = 10, 
+                              summaryFunction = twoClassSummary, 
+                              classProbs = TRUE, 
+                              savePredictions = TRUE)
+
+set.seed(123)
+rf_grid <- expand.grid(mtry = c(2, 4, 6))
+
+rf_model <- train(Churn ~ ., data = df_filtered, 
+                  method = "rf", 
+                  trControl = train_control, 
+                  tuneGrid = rf_grid,
+                  metric = "ROC") 
+
+print(rf_model)
+confusionMatrix(rf_model)
+```
+
+Interpretation of Model Performance:
+
+  - Accuracy: The model achieved an accuracy of exactly 72.89%. While this might seem acceptable at first glance, a look at the confusion matrix reveals the truth: the model predicted "No" for 100% of the observations. This accuracy simply mirrors the baseline majority class distribution (72.9% of customers in the dataset did not churn).
+
+  - Precision: Because the model never actually predicted a single "Yes" (Prediction 'Yes' row is 0.0 across the board), the precision for predicting churn is 0%.
+
+  - Recall: The model's ability to identify actual churners is 0% (shown in the tuning results as a Specificity of 0.0000000 for the winning mtry = 2 model). It successfully identified absolutely zero of the churning customers.
+
+  - F1-Score: Because both our Precision and Recall for the churn class are 0, our F1-score is 0.
+
+# Unit 3: Regression-Based Methods
+
+## 10. Logistic Regression
+
+```{r 31, cache=TRUE}
+log_model_subset <- glm(Churn ~ Tenure + MonthlyCharges + TotalCharges, data = df_filtered, family = "binomial")
+
+summary(log_model_subset)
+```
+
+Looking first at the p-values, none of the predictors are good predictors as their p-values are over 0.05. The coefficients show that when the tenure and monthly charges increase so does the chances of a customer churning, though not by much, meanwhile this does not hold true for total charges which decreases the chances of a customer churning when it increases. Due to the p-values shown though these coefficients won't be very useful as these variables are not good predictors for customers churning rendering these coefficients irrelevant.
+
+## 11. Regression in High Dimensions
+
+  The Primary challenges with high-dimensional regression are:
+  
+  - Multicollinearity: Features become highly correlated with one another which destabilizes the model coefficients.
+
+  - Overfitting: With too many features, a model can easily memorize the training data noise instead of the actual        signal.
+
+  - Computational Cost: More dimensions require exponentially more data and processing power to find meaningful           patterns.
+
+Potential Solutions: 
+
+  - We can use dimensionality reduction techniques like Principal Component Analysis (PCA) to compress the data into      fewer, uncorrelated variables, or we can use regularization methods (like Ridge and Lasso) to penalize and shrink     the impact of less useful features.
+  
+```{r 32, cache=TRUE}
+pca_result <- prcomp(df_filtered %>% select(Tenure, MonthlyCharges, TotalCharges), 
+                     center = TRUE, scale. = TRUE)
+
+summary(pca_result)
+pca_result$rotation
+```
+
+## 12. Ridge Regression
+
+```{r 33, cache=TRUE}
+x <- model.matrix(Churn ~ ., data = df_filtered)[,-1]
+y <- ifelse(df_filtered$Churn == "Yes", 1, 0)
+
+set.seed(123)
+cv_ridge <- cv.glmnet(x, y, alpha = 0, family = "binomial")
+
+plot(cv_ridge, main = "Ridge Regression Penalization")
+
+cat("Optimal Lambda for Ridge:", cv_ridge$lambda.min, "\n")
+```
+
+## 13. Lasso Regression
+
+```{r 34, cache=TRUE}
+set.seed(123)
+cv_lasso <- cv.glmnet(x, y, alpha = 1, family = "binomial")
+
+plot(cv_lasso, main = "Lasso Regression Penalization")
+
+cat("Optimal Lambda for Lasso:", cv_lasso$lambda.min, "\n")
+
+lasso_coefs <- coef(cv_lasso, s = "lambda.min")
+print(lasso_coefs)
+```
+
+The main advantage of Lasso Regression, especially compared to Ridge Regression, is that it applies a penalty towards variables that aren't good predictors by forcing their coefficients to be 0. Allowing for a simpler and easier to interpret model. As can be seen in the model given by Lasso Regression, out of 13 predictors that was in the dataset 12 of which were deemed insufficient to be predictors and were reduced to zero as a result. This lines up with previous observations that predictors such as Tenure and Monthly Charges are not good predictors. The only predictor to survive is ContractOne year, retaining a -0.0469 coefficient. This means that when a customer has a contract that last for one year it decreases the chances of a customer churning, though only slightly. Otherwise though this dataset has no good predictors to what may indicate as to why a customer may churn.
